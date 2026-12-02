@@ -34,7 +34,53 @@ let look=null;renderer.domElement.addEventListener('pointerdown',e=>{if(e.pointe
 const clock=new THREE.Clock();function animate(){requestAnimationFrame(animate);let dt=Math.min(clock.getDelta(),.04),forward=-(stickY||((keys.w||keys.arrowup)?1:0)-((keys.s||keys.arrowdown)?1:0)),turn=stickX||((keys.d||keys.arrowright)?1:0)-((keys.a||keys.arrowleft)?1:0);if(Math.abs(forward)>.05){if(driving){speed+=(forward*12-speed)*dt;angle-=turn*dt*1.6}else{speed=forward*3.4;angle-=turn*dt*2.2}}else speed*=Math.max(0,1-dt*4);
 let obj=driving?lapa:player;obj.rotation.y=angle;obj.position.x+=Math.sin(angle)*speed*dt;obj.position.z+=Math.cos(angle)*speed*dt;
 let target=obj.position.clone().add(new THREE.Vector3(0,driving?1.5:1.4,0)),dist=driving?11:8,cam=new THREE.Vector3(target.x+Math.sin(camYaw+angle)*dist*Math.cos(camPitch),target.y+dist*(.35+camPitch),target.z+Math.cos(camYaw+angle)*dist*Math.cos(camPitch));camera.position.lerp(cam,.12);camera.lookAt(target);renderer.render(scene,camera)}animate();
-async function loadOSM(){let bb=`${box.s},${box.w},${box.n},${box.e}`,q=`[out:json][timeout:35];(way["highway"](${bb});way["building"](${bb}););out geom;`;let urls=['https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter','https://overpass-api.de/api/interpreter'];let data;for(let u of urls){try{let res=await fetch(u+'?data='+encodeURIComponent(q));if(!res.ok)continue;data=await res.json();if(data.elements?.length)break}catch(e){console.warn(e)}}if(!data?.elements?.length)throw Error('OSM non disponibile');let r=0,b=0;for(let el of data.elements){if(!el.geometry)continue;if(el.tags?.highway){road(el.geometry,el.tags.highway);r++}else if(el.tags?.building){building(el.geometry,el.tags,el.id);b++}}if(!r||!b)throw Error('dati incompleti');player.position.set(0,0,0);lapa.position.set(3,0,3);document.getElementById('mission').textContent='Paceco reale • mappa caricata';document.getElementById('counts').textContent=r+' strade • '+b+' edifici OpenStreetMap';document.getElementById('status').textContent='Mappa reale OSM caricata • © OpenStreetMap contributors';}
+async function loadOSM(){
+ const bb='37.958,12.545,37.980,12.570';
+ const q='[out:json][timeout:20];(way["highway"]('+bb+');way["building"]('+bb+'););out geom;';
+ const urls=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.private.coffee/api/interpreter'];
+ let data=null,lastError=null;
+ for(const u of urls){
+  let controller,timer;
+  try{
+   controller=new AbortController();timer=setTimeout(()=>controller.abort(),14000);
+   const res=await fetch(u,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded;charset=UTF-8'},body:new URLSearchParams({data:q}),signal:controller.signal});
+   clearTimeout(timer);
+   if(!res.ok)throw Error('HTTP '+res.status);
+   const json=await res.json();
+   if(json.elements?.length){data=json;break}
+   throw Error('risposta OSM vuota');
+  }catch(e){if(timer)clearTimeout(timer);lastError=e;console.warn('Overpass',u,e)}
+ }
+ if(!data?.elements?.length){
+  const fallback=new THREE.Group();mapGroup.add(fallback);
+  const roadMat=mat(0x444342),houseMats=[0xe8d8bc,0xded1b7,0xd7c3a5,0xe6e1d3].map(c=>mat(c));
+  for(let i=-5;i<=5;i++){
+   const x=i*24,z=i*24;
+   const a=new THREE.Mesh(new THREE.BoxGeometry(8,.13,260),roadMat);a.position.set(x,.05,0);fallback.add(a);
+   const b=new THREE.Mesh(new THREE.BoxGeometry(260,.13,8),roadMat);b.position.set(0,.05,z);fallback.add(b);
+  }
+  for(let i=-5;i<5;i++)for(let j=-5;j<5;j++){
+   if(Math.abs(i)<1&&Math.abs(j)<1)continue;
+   const x=i*24+(j%2)*3,z=j*24,w=8+((i+j+20)%4)*2,d=8+((i*3+j+30)%4)*2,h=5+((i*7+j*3+100)%4)*1.5;
+   const building=new THREE.Mesh(new THREE.BoxGeometry(w,h,d),houseMats[Math.abs(i+j)%houseMats.length]);
+   building.position.set(x,h/2,z);building.castShadow=true;building.receiveShadow=true;fallback.add(building);
+  }
+  document.getElementById('mission').textContent='Paceco • mappa provvisoria';
+  document.getElementById('counts').textContent='OSM non raggiungibile dal browser';
+  document.getElementById('status').textContent='Mappa reale non raggiungibile. Mostro una città provvisoria; riprova con rete diversa.';
+  throw lastError||Error('servizio OSM non raggiungibile');
+ }
+ let r=0,b=0;
+ for(const el of data.elements){
+  if(!el.geometry)continue;
+  if(el.tags?.highway){road(el.geometry,el.tags.highway);r++}
+  else if(el.tags?.building){building(el.geometry,el.tags,el.id);b++}
+ }
+ if(!r||!b)throw Error('dati OSM incompleti');
+ document.getElementById('mission').textContent='Paceco reale • mappa caricata';
+ document.getElementById('counts').textContent=r+' strade • '+b+' edifici OpenStreetMap';
+ document.getElementById('status').textContent='Mappa reale OSM caricata • © OpenStreetMap contributors';
+}
 loadOSM().catch(e=>{document.getElementById('mission').textContent='Mappa OSM non raggiungibile';document.getElementById('counts').textContent='Verifica connessione e ricarica';document.getElementById('status').textContent='Errore caricamento dati cartografici: '+e.message});
 addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight)});
 </script></body></html>
